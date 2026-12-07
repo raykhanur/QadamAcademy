@@ -1,69 +1,78 @@
 <!DOCTYPE html>
 <html lang="kk">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="Qadam Academy — ҰБТ-ға дайындық платформасы.">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Qadam Academy — ҰБТ-ға дайындық платформасы." />
   <title>Qadam Academy</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css?v=2">
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Montserrat:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css?v=14" />
 </head>
 <body>
 
   <!-- ── Data ───────────────────────────────────────────────────── -->
-  <script src="data/subjects.js"></script>
+  <script src="data/subjects.js?v=1"></script>
 
   <!-- ── Core modules ──────────────────────────────────────────── -->
-  <script src="js/storage.js?v=2"></script>
-  <script src="js/router.js"></script>
-  <script src="js/ui.js?v=2"></script>
+  <script src="js/api.js?v=5"></script>
+  <script src="js/storage.js?v=5"></script>
+  <script src="js/router.js?v=1"></script>
+  <script src="js/ui.js?v=6"></script>
 
   <!-- ── Page modules ──────────────────────────────────────────── -->
-  <script src="js/pages/auth.js?v=2"></script>
-  <script src="js/pages/home.js?v=2"></script>
-  <script src="js/pages/subjects.js?v=2"></script>
-  <script src="js/pages/lesson.js"></script>
-  <script src="js/pages/test.js"></script>
-  <script src="js/pages/dashboard.js?v=4"></script>
+  <script src="js/pages/auth.js?v=6"></script>
+  <script src="js/pages/home.js?v=5"></script>
+  <script src="js/pages/subjects.js?v=7"></script>
+  <script src="js/pages/lesson.js?v=4"></script>
+  <script src="js/pages/test.js?v=4"></script>
+  <script src="js/pages/dashboard.js?v=6"></script>
 
   <!-- ── App bootstrap ─────────────────────────────────────────── -->
   <script>
     (function () {
-      const user = Storage.getUser();
-
-      if (!user) {
-        // No account — show onboarding
-        renderAuth(function(newUser) {
-          bootApp(newUser);
-        });
-        // Also handle existing-account clicks that may be in the DOM
-        document.addEventListener('click', function(e) {
-          const btn = e.target.closest('.existing-btn');
-          if (!btn) return;
-          Storage.switchUser(btn.dataset.uid);
-          bootApp(Storage.getUser());
-        });
-        return;
-      }
-
-      bootApp(user);
+      // Try to restore session from server cookie
+      Storage.initFromServer().then(function (user) {
+        if (user) {
+          // Admin always goes to admin panel — never the student SPA
+          if (user.role === "admin") {
+            window.location.replace("/admin");
+            return;
+          }
+          bootApp(user);
+        } else {
+          // No active session — show auth screen
+          renderAuth(function (newUser) {
+            if (newUser.role === "admin") {
+              window.location.replace("/admin");
+              return;
+            }
+            bootApp(newUser);
+          });
+        }
+      });
     })();
 
     function bootApp(user) {
+      Storage.setUser(user);
       UI.renderShell(user);
+      // Pre-fetch direction so subjects page has it immediately
+      if (typeof API !== "undefined" && API.hasBackend()) {
+        Storage.fetchDirection().catch(() => {});
+      }
 
-      Router.register('home',            () => renderHome());
-      Router.register('subjects',        () => renderSubjects());
-      Router.register('subject',         (id) => renderSubject(id));
-      Router.register('lesson',          (sId, lId) => renderLesson(sId, lId));
-      Router.register('test',            (sId, tId) => renderTest(sId, tId));
-      Router.register('dashboard',       () => renderDashboard());
-      Router.register('subject-settings',() => renderSubjectSettings());
+      Router.register("home",             () => renderHome());
+      Router.register("subjects",         () => renderSubjects());
+      Router.register("subject",          (id) => renderSubject(id));
+      Router.register("lesson",           (sId, lId) => renderLesson(sId, lId));
+      Router.register("test",             (sId, tId) => renderTest(sId, tId));
+      Router.register("dashboard",        () => renderDashboard());
+      Router.register("subject-settings", () => renderSubjectSettings());
+      Router.register("tests",            () => renderSubjects());
 
-      Router.register('404', () => {
-        UI.setTitle('Бет табылмады');
+      Router.register("404", () => {
+        UI.setTitle("Бет табылмады");
         UI.setContent(`
           <div style="text-align:center;padding:4rem 2rem">
             <div style="font-size:4rem;margin-bottom:1rem">🔍</div>
@@ -74,8 +83,8 @@
         `);
       });
 
-      if (!window.location.hash || window.location.hash === '#') {
-        window.location.hash = '#home';
+      if (!window.location.hash || window.location.hash === "#") {
+        window.location.hash = "#home";
       }
       Router.init();
     }

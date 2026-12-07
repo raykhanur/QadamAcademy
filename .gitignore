@@ -3,5 +3,17 @@
 .env
 
 backend/venv/
+backend/database.db
+backend/database.db-wal
+backend/database.db-shm
+backend/database.db-journal
+
 __pycache__/
 *.pyc
+
+# Generated / uploaded content
+backend/database_backup_*.db
+uploads/
+
+# macOS custom folder icon
+Icon?

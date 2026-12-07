@@ -1,190 +1,314 @@
-// Qadam Academy - LocalStorage Manager (v2: multi-user, subject selection)
+/**
+ * storage.js — Hybrid storage layer for Qadam Academy.
+ *
+ * When the backend is reachable (FastAPI mode):
+ *   - User identity and progress come from the server session / SQLite.
+ *   - localStorage is used only for non-critical UI state (selected subjects).
+ *
+ * When running as a static file (file:// mode):
+ *   - Falls back to the original localStorage-only behaviour.
+ */
 
 const Storage = (() => {
-  const KEYS = {
-    CURRENT_USER_ID:    'qadam_current_user_id',
-    USERS:              'qadam_users',           // map: id → user object
-    PROGRESS:           'qadam_progress',        // map: userId_subjectId → data
-    TEST_RESULTS:       'qadam_test_results',    // array, tagged by userId
-    COMPLETED_LESSONS:  'qadam_completed_lessons', // map: userId → array
-  };
+
+  // ── In-memory user cache (populated after login) ───────────────────────────
+  let _user   = null;    // { id, first_name, last_name, email, grade, ... }
+  let _progress = null;  // { completed_lessons: [], tests_completed, avg_score }
 
   // ── Helpers ─────────────────────────────────────────────────────────────────
   function _load(key, fallback) {
     try { const r = localStorage.getItem(key); return r ? JSON.parse(r) : fallback; }
     catch(e) { return fallback; }
   }
-  function _save(key, val) { localStorage.setItem(key, JSON.stringify(val)); }
+  function _save(key, val) {
+    try { localStorage.setItem(key, JSON.stringify(val)); } catch(e) {}
+  }
 
-  // ── Users ────────────────────────────────────────────────────────────────────
-  function getAllUsers()    { return _load(KEYS.USERS, {}); }
-  function saveAllUsers(u) { _save(KEYS.USERS, u); }
+  // ── User (identity, set by bootApp after login) ────────────────────────────
 
-  function getCurrentUserId() { return localStorage.getItem(KEYS.CURRENT_USER_ID) || null; }
-  function setCurrentUserId(id){ localStorage.setItem(KEYS.CURRENT_USER_ID, id); }
+  function setUser(u)  { _user = u; }
+  function getUser()   { return _user; }
+  function getCurrentUserId() { return _user ? _user.id : null; }
 
-  function getUser() {
-    const uid = getCurrentUserId();
-    if (uid) {
-      const users = getAllUsers();
-      if (users[uid]) return users[uid];
+  /** Called by bootApp. Checks /api/auth/me; returns user object or null. */
+  async function initFromServer() {
+    if (!API.hasBackend()) return null;
+    const res = await API.me();
+    if (res.ok) {
+      _user = res.data;
+      return _user;
     }
-    // No user yet — return null so the app shows onboarding
     return null;
   }
 
-  function createUser(data) {
-    // data: { name, grade, school, avatar, selectedSubjects }
-    const id = 'user-' + Date.now();
-    const user = {
-      id,
-      name:             data.name    || 'Оқушы',
-      grade:            data.grade   || '11-сынып',
-      school:           data.school  || '',
-      avatar:           data.avatar  || '👤',
-      selectedSubjects: data.selectedSubjects || [],
-      joinedAt:         new Date().toISOString(),
-    };
-    const users = getAllUsers();
-    users[id] = user;
-    saveAllUsers(users);
-    setCurrentUserId(id);
-    return user;
+  // ── Subject selection (localStorage, per user) ─────────────────────────────
+
+  function _subjectsKey() {
+    return "qa_subjects_" + (getCurrentUserId() || "guest");
   }
 
-  function updateUser(fields) {
-    const uid = getCurrentUserId();
-    if (!uid) return;
-    const users = getAllUsers();
-    if (!users[uid]) return;
-    users[uid] = { ...users[uid], ...fields };
-    saveAllUsers(users);
-    return users[uid];
-  }
-
-  function switchUser(userId) {
-    const users = getAllUsers();
-    if (users[userId]) { setCurrentUserId(userId); return true; }
-    return false;
-  }
-
-  function deleteUser(userId) {
-    const users = getAllUsers();
-    delete users[userId];
-    saveAllUsers(users);
-    if (getCurrentUserId() === userId) {
-      localStorage.removeItem(KEYS.CURRENT_USER_ID);
-    }
-  }
-
-  function logout() {
-    localStorage.removeItem(KEYS.CURRENT_USER_ID);
-  }
-
-  // ── Subject selection ────────────────────────────────────────────────────────
   function getSelectedSubjects() {
-    const user = getUser();
-    if (!user || !user.selectedSubjects || !user.selectedSubjects.length) {
-      // If no selection, return all subjects
-      return (typeof SUBJECTS !== 'undefined') ? SUBJECTS.map(s => s.id) : [];
-    }
-    return user.selectedSubjects;
+    const saved = _load(_subjectsKey(), []);
+    if (saved.length) return saved;
+    if (typeof SUBJECTS !== "undefined") return SUBJECTS.map(s => s.id);
+    return [];
   }
 
   function setSelectedSubjects(ids) {
-    updateUser({ selectedSubjects: ids });
+    _save(_subjectsKey(), ids);
   }
 
-  // ── Progress ─────────────────────────────────────────────────────────────────
-  function _progressKey() {
-    return KEYS.PROGRESS + '_' + (getCurrentUserId() || 'guest');
-  }
-  function getProgress()         { return _load(_progressKey(), {}); }
-  function setSubjectProgress(subjectId, data) {
-    const p = getProgress();
-    p[subjectId] = { ...p[subjectId], ...data };
-    _save(_progressKey(), p);
-  }
-  function getSubjectProgress(subjectId) {
-    return getProgress()[subjectId] || { lessonsCompleted: 0, testsCompleted: 0, bestScore: 0 };
-  }
+  // ── Completed lessons ──────────────────────────────────────────────────────
 
-  // ── Completed Lessons ────────────────────────────────────────────────────────
-  function _lessonsKey() {
-    return KEYS.COMPLETED_LESSONS + '_' + (getCurrentUserId() || 'guest');
-  }
-  function getCompletedLessons()      { return _load(_lessonsKey(), []); }
-  function markLessonComplete(id) {
-    const arr = getCompletedLessons();
-    if (!arr.includes(id)) { arr.push(id); _save(_lessonsKey(), arr); }
-  }
-  function isLessonComplete(id)  { return getCompletedLessons().includes(id); }
-
-  // ── Test Results ─────────────────────────────────────────────────────────────
-  function _resultsKey() {
-    return KEYS.TEST_RESULTS + '_' + (getCurrentUserId() || 'guest');
-  }
-  function getTestResults() { return _load(_resultsKey(), []); }
-  function saveTestResult(result) {
-    const results  = getTestResults();
-    const existing = results.findIndex(r => r.testId === result.testId);
-    if (existing >= 0) {
-      result.previousScore = results[existing].score;
-      results[existing] = result;
-    } else {
-      results.push(result);
+  async function fetchProgress() {
+    if (!API.hasBackend() || !_user) return _loadLocalProgress();
+    const res = await API.getProgress();
+    if (res.ok) {
+      _progress = res.data;
+      return _progress;
     }
-    _save(_resultsKey(), results);
-    // Update subject-level progress
-    const subResults = results.filter(r => r.subjectId === result.subjectId);
-    const bestScore  = Math.max(...subResults.map(r => Math.round((r.score / r.total) * 100)));
-    setSubjectProgress(result.subjectId, { testsCompleted: subResults.length, bestScore });
+    return _loadLocalProgress();
   }
+
+  function _loadLocalProgress() {
+    const key = "qa_lessons_" + (getCurrentUserId() || "guest");
+    return { completed_lessons: _load(key, []) };
+  }
+
+  function getCompletedLessons() {
+    if (_progress) return _progress.completed_lessons || [];
+    return _load("qa_lessons_" + (getCurrentUserId() || "guest"), []);
+  }
+
+  async function markLessonComplete(lessonId, subjectId) {
+    // Optimistic local update
+    const key = "qa_lessons_" + (getCurrentUserId() || "guest");
+    const arr = _load(key, []);
+    if (!arr.includes(lessonId)) { arr.push(lessonId); _save(key, arr); }
+    if (_progress) {
+      if (!_progress.completed_lessons.includes(lessonId))
+        _progress.completed_lessons.push(lessonId);
+    }
+    // Persist to server
+    if (API.hasBackend() && _user) {
+      await API.markLesson(subjectId || "", lessonId);
+    }
+  }
+
+  function isLessonComplete(lessonId) {
+    return getCompletedLessons().includes(lessonId);
+  }
+
+  // ── Subject progress (derived) ─────────────────────────────────────────────
+
+  function getSubjectProgress(subjectId) {
+    const results = getTestResults();
+    const subResults = results.filter(r => r.subjectId === subjectId);
+    const bestScore = subResults.length
+      ? Math.max(...subResults.map(r => Math.round((r.score / r.total) * 100)))
+      : 0;
+    return { bestScore, testsCompleted: subResults.length };
+  }
+
+  // ── Test results ───────────────────────────────────────────────────────────
+
+  let _testResults = null;   // cached array
+
+  async function fetchTestResults() {
+    if (!API.hasBackend() || !_user) {
+      _testResults = _loadLocalResults();
+      return _testResults;
+    }
+    const res = await API.getTestResults();
+    if (res.ok) {
+      // Normalise server format → client format
+      _testResults = res.data.map(_normaliseResult);
+      return _testResults;
+    }
+    _testResults = _loadLocalResults();
+    return _testResults;
+  }
+
+  function _loadLocalResults() {
+    return _load("qa_results_" + (getCurrentUserId() || "guest"), []);
+  }
+
+  function _normaliseResult(r) {
+    return {
+      testId:         r.test_id,
+      testTitle:      r.test_title,
+      subjectId:      r.subject_id,
+      score:          r.score,
+      total:          r.total,
+      answers:        Array.isArray(r.answers)         ? r.answers         : [],
+      wrongQuestions: Array.isArray(r.wrong_questions) ? r.wrong_questions : [],
+      timeTaken:      r.time_taken,
+      timestamp:      r.completed_at,
+    };
+  }
+
+  function getTestResults() {
+    return _testResults || _loadLocalResults();
+  }
+
+  async function saveTestResult(result) {
+    // result = { testId, testTitle, subjectId, score, total, answers,
+    //            wrongQuestions, timeTaken, timestamp }
+    if (API.hasBackend() && _user) {
+      await API.saveTestResult({
+        test_id:    result.testId,
+        test_title: result.testTitle,
+        subject_id: result.subjectId,
+        answers:    result.answers,
+        time_taken: result.timeTaken || 0,
+      });
+      // Refresh cache
+      await fetchTestResults();
+    } else {
+      // localStorage fallback
+      const key = "qa_results_" + (getCurrentUserId() || "guest");
+      const arr = _load(key, []);
+      const idx = arr.findIndex(r => r.testId === result.testId);
+      if (idx >= 0) arr[idx] = result; else arr.push(result);
+      _save(key, arr);
+      _testResults = arr;
+    }
+  }
+
   function getTestResult(testId) {
     return getTestResults().find(r => r.testId === testId) || null;
   }
 
-  // ── Recommendations ──────────────────────────────────────────────────────────
+  // ── Overall stats (computed locally from cached data) ─────────────────────
+
+  function getOverallStats() {
+    const results   = getTestResults();
+    const completed = getCompletedLessons();
+    const total     = results.length;
+    const avg       = total
+      ? Math.round(results.reduce((s, r) => s + (r.score / r.total) * 100, 0) / total)
+      : 0;
+    return {
+      lessonsCompleted: completed.length,
+      testsCompleted:   total,
+      avgScore:         avg,
+      streak:           new Set(results.map(r => new Date(r.timestamp).toDateString())).size,
+    };
+  }
+
   function getWeakTopics() {
     const weakMap = {};
-    getTestResults().forEach(result => {
-      (result.wrongQuestions || []).forEach(() => {
-        weakMap[result.subjectId] = (weakMap[result.subjectId] || 0) + 1;
+    getTestResults().forEach(r => {
+      (r.wrongQuestions || []).forEach(() => {
+        weakMap[r.subjectId] = (weakMap[r.subjectId] || 0) + 1;
       });
     });
     return weakMap;
   }
 
-  // ── Overall Stats ─────────────────────────────────────────────────────────────
-  function getOverallStats() {
-    const results   = getTestResults();
-    const completed = getCompletedLessons();
-    const totalTests = results.length;
-    const avgScore   = totalTests > 0
-      ? Math.round(results.reduce((s, r) => s + (r.score / r.total) * 100, 0) / totalTests)
-      : 0;
-    return {
-      lessonsCompleted: completed.length,
-      testsCompleted:   totalTests,
-      avgScore,
-      streak: new Set(results.map(r => new Date(r.timestamp).toDateString())).size,
-    };
+
+
+  // ── Content cache (subjects/lessons/tests from SQLite) ──────────────────
+
+  let _subjectsCache = null;   // array of subject objects from API
+  let _lessonCache   = {};     // lessonId → lesson object
+  let _testCache     = {};     // testId   → test+questions object
+
+  async function fetchSubjects() {
+    if (!API.hasBackend()) return null;
+    const res = await API.getSubjects();
+    if (res.ok) { _subjectsCache = res.data; return res.data; }
+    return null;
   }
 
-  // ── Clear current user data ───────────────────────────────────────────────────
-  function clearAll() {
-    localStorage.removeItem(_progressKey());
-    localStorage.removeItem(_lessonsKey());
-    localStorage.removeItem(_resultsKey());
+  function getCachedSubjects() { return _subjectsCache; }
+
+  async function fetchLessonContent(lessonId) {
+    if (_lessonCache[lessonId]) return _lessonCache[lessonId];
+    if (!API.hasBackend()) return null;
+    const res = await API.getLesson(lessonId);
+    if (res.ok) { _lessonCache[lessonId] = res.data; return res.data; }
+    return null;
   }
+
+  async function fetchTestQuestions(testId) {
+    if (_testCache[testId]) return _testCache[testId];
+    if (!API.hasBackend()) return null;
+    const res = await API.getTestQuestions(testId);
+    if (res.ok) { _testCache[testId] = res.data; return res.data; }
+    return null;
+  }
+
+  function invalidateContentCache() {
+    _subjectsCache = null;
+    _lessonCache   = {};
+    _testCache     = {};
+  }
+
+  // ── Direction (profile direction) ──────────────────────────────────────────
+
+  let _direction = null;  // { direction_id, subjects, onboarding_completed }
+
+  async function fetchDirection() {
+    if (!API.hasBackend() || !_user) return null;
+    const res = await API.getPreferences();
+    if (res.ok) { _direction = res.data; return _direction; }
+    return null;
+  }
+
+  function getDirection()       { return _direction; }
+  function setDirection(d)      { _direction = d; }
+
+  async function saveDirection(directionId) {
+    const res = await API.savePreferences(directionId);
+    if (res.ok) { _direction = res.data; return _direction; }
+    return null;
+  }
+
+  function needsOnboarding() {
+    if (!_direction) return true;
+    return !_direction.onboarding_completed;
+  }
+
+  function getDirectionSubjects() {
+    if (_direction && Array.isArray(_direction.subjects) && _direction.subjects.length)
+      return _direction.subjects;
+    return null;  // null = show all subjects
+  }
+
+  // ── Logout ─────────────────────────────────────────────────────────────────
+
+  async function logout() {
+    _user         = null;
+    _progress     = null;
+    _testResults  = null;
+    if (API.hasBackend()) await API.logout();
+  }
+
+  // ── Compat stubs (for pages that still call old API) ──────────────────────
+
+  function getAllUsers()  { return {}; }
+  function switchUser()  { return false; }
+  function deleteUser()  {}
+  function setSubjectProgress() {}
 
   return {
-    getUser, createUser, updateUser, getAllUsers, switchUser, deleteUser, logout,
-    getCurrentUserId, setCurrentUserId,
+    // identity
+    setUser, getUser, getCurrentUserId, initFromServer, logout,
+    getAllUsers, switchUser, deleteUser,
+    // subjects
     getSelectedSubjects, setSelectedSubjects,
-    getProgress, getSubjectProgress, setSubjectProgress,
-    getCompletedLessons, markLessonComplete, isLessonComplete,
-    getTestResults, saveTestResult, getTestResult,
-    getWeakTopics, getOverallStats, clearAll,
+    // lessons
+    fetchProgress, getCompletedLessons, markLessonComplete, isLessonComplete,
+    // test results
+    fetchTestResults, getTestResults, saveTestResult, getTestResult,
+    // stats
+    getSubjectProgress, getOverallStats, getWeakTopics,
+    // compat
+    setSubjectProgress,
+    fetchDirection, getDirection, setDirection,
+    saveDirection, needsOnboarding, getDirectionSubjects,
+    fetchSubjects, getCachedSubjects,
+    fetchLessonContent, fetchTestQuestions, invalidateContentCache,
   };
 })();
