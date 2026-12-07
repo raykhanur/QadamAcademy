@@ -17,3 +17,7 @@ uploads/
 
 # macOS custom folder icon
 Icon?
+
+# CI test artifacts
+test-results/
+.pytest_cache/

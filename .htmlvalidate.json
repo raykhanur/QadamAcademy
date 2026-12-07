@@ -1,0 +1,21 @@
+{
+  "rules": {
+    "doctype-style": "off",
+    "void-style": "off",
+    "no-trailing-whitespace": "off",
+    "attr-quotes": "warn",
+    "close-order": "error",
+    "deprecated": "error",
+    "element-name": "error",
+    "missing-doctype": "error",
+    "no-dup-attr": "error",
+    "no-dup-id": "error",
+    "script-type": "off",
+    "meta-refresh": "warn",
+    "no-inline-style": "off",
+    "require-sri": "off",
+    "long-title": "off",
+    "valid-id": "off"
+  },
+  "elements": ["html5"]
+}
